@@ -112,6 +112,22 @@ jobs:
           ls -lh arch/arm64/boot/Image.gz-dtb
           cat include/config/kernel.release
 
+      - name: Build wlan module (qca_cld3_wlan) matching new kernel
+        run: |
+          cd kernel
+          export PATH="/usr/local/shim:$PATH"
+          export LOCALVERSION="-g0b4eb02f8ce6"
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=github-actions
+          make LLVM=1 LD=ld.lld -j"$(nproc)" modules
+          find drivers/staging/qcacld-3.0 -name "*.ko" -exec ls -lh {} \;
+          MOD=$(find drivers/staging/qcacld-3.0 -name "qca_cld3_wlan.ko" | head -1)
+          test -n "$MOD" || MOD=$(find drivers/staging/qcacld-3.0 -name "*.ko" | head -1)
+          echo "module: $MOD"
+          cp "$MOD" ../qca_cld3_wlan.ko
+          ls -lh ../qca_cld3_wlan.ko
+
       - name: Verify built kernel embedded config
         run: |
           cd kernel
@@ -145,4 +161,5 @@ jobs:
           path: |
             AnyKernel3-hotdogb-droidspaces.zip
             kernel/arch/arm64/boot/Image.gz-dtb
+            qca_cld3_wlan.ko
           retention-days: 90
