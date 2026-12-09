@@ -53,7 +53,7 @@ jobs:
           # Keep UTS_RELEASE identical to the ROM the config came from so
           # prebuilt vendor modules keep matching vermagic.
           rm -rf .git
-          export LOCALVERSION="-perf-g0b4eb02f8ce6"
+          export LOCALVERSION="-g0b4eb02f8ce6"
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           export CC=clang-19 LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 STRIP=llvm-strip-19
@@ -74,11 +74,11 @@ jobs:
         run: |
           cd kernel
           export PATH="/usr/local/shim:$PATH"
-          export LOCALVERSION="-perf-g0b4eb02f8ce6"
+          export LOCALVERSION="-g0b4eb02f8ce6"
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=github-actions
-          make LLVM=1 -j"$(nproc)" Image.gz-dtb
+          make LLVM=1 LD=ld.lld -j"$(nproc)" Image.gz-dtb
           ls -lh arch/arm64/boot/Image.gz-dtb
           cat include/config/kernel.release
 
