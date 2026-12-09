@@ -1,0 +1,113 @@
+name: Build hotdogb Droidspaces kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout workflow repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies (clang 19 / lld 19)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git bc flex bison libssl-dev libelf-dev gcc-aarch64-linux-gnu cpio xz-utils zip device-tree-compiler wget gnupg
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-19 main" | sudo tee /etc/apt/sources.list.d/llvm19.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-19 lld-19 llvm-19
+          clang-19 --version | head -1
+
+      - name: Fetch LineageOS kernel source at exact ROM commit
+        run: |
+          mkdir kernel && cd kernel && git init -q .
+          git remote add origin https://github.com/LineageOS/android_kernel_oneplus_sm8150.git
+          git fetch --depth 1 origin 0b4eb02f8ce6e1718f4b0bc258d8c3013b31038e
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
+
+      - name: Apply stock config + Droidspaces options
+        run: |
+          cd kernel
+          cp ../configs/stock.config .config
+          while read -r line; do
+            case "$line" in
+              CONFIG_*=y) key="${line%%=*}"; scripts/config --enable "${key#CONFIG_}" ;;
+              CONFIG_*=m) key="${line%%=*}"; scripts/config --module "${key#CONFIG_}" ;;
+            esac
+          done < ../configs/droidspaces.config
+          # Keep UTS_RELEASE identical to the ROM the config came from so
+          # prebuilt vendor modules keep matching vermagic.
+          rm -rf .git
+          export LOCALVERSION="-perf-g0b4eb02f8ce6"
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CC=clang-19 LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 STRIP=llvm-strip-19
+          export HOSTCC=gcc HOSTCXX=g++
+          make olddefconfig
+
+      - name: Verify required options survived olddefconfig
+        run: |
+          cd kernel
+          fail=0
+          while read -r line; do
+            if ! grep -qx "$line" .config; then echo "MISSING: $line"; fail=1; fi
+          done < ../configs/droidspaces.config
+          test "$fail" = 0 || { echo "Required options missing after olddefconfig"; exit 1; }
+          echo "All Droidspaces-required options present."
+
+      - name: Build kernel (Image.gz-dtb)
+        run: |
+          cd kernel
+          export LOCALVERSION="-perf-g0b4eb02f8ce6"
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CC=clang-19 LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 STRIP=llvm-strip-19
+          export HOSTCC=gcc HOSTCXX=g++
+          export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=github-actions
+          make -j"$(nproc)" Image.gz-dtb
+          ls -lh arch/arm64/boot/Image.gz-dtb
+          cat include/config/kernel.release
+
+      - name: Verify built kernel embedded config
+        run: |
+          cd kernel
+          scripts/extract-ikconfig arch/arm64/boot/Image > built.config
+          fail=0
+          while read -r line; do
+            if ! grep -qx "$line" built.config; then echo "MISSING in built kernel: $line"; fail=1; fi
+          done < ../configs/droidspaces.config
+          test "$fail" = 0 || exit 1
+
+      - name: Package AnyKernel3 zip
+        run: |
+          git clone -q --depth 1 https://github.com/osm0sis/AnyKernel3 anykernel3
+          cp kernel/arch/arm64/boot/Image.gz-dtb anykernel3/kernel
+          sed -i \
+            -e 's/^device.name1=.*/device.name1=hotdogb/' \
+            -e 's/^device.name2=.*/device.name2=HD1901/' \
+            -e 's/^do.devicecheck=.*/do.devicecheck=1/' \
+            -e 's/^do.modules=.*/do.modules=0/' \
+            -e 's/^do.systemless=.*/do.systemless=1/' \
+            -e 's/^do.cleanuponabort=.*/do.cleanuponabort=0/' \
+            -e 's/^isslotdevice=.*/isslotdevice=1/' \
+            anykernel3/anykernel.sh
+          grep -E "device.name|do\.|isslotdevice" anykernel3/anykernel.sh
+          (cd anykernel3 && rm -rf .git && zip -qr ../AnyKernel3-hotdogb-droidspaces.zip . -x '.git*')
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotdogb-droidspaces-kernel
+          path: |
+            AnyKernel3-hotdogb-droidspaces.zip
+            kernel/arch/arm64/boot/Image.gz-dtb
+          retention-days: 90
